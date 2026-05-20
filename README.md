@@ -29,8 +29,8 @@ This module is used in production by [Hologram Messaging](https://hologram.zone)
 
 | Platform | Minimum version | Notes                                                                                |
 | -------- | --------------- | ------------------------------------------------------------------------------------ |
-| Android  | API 21 (5.0)    | Device must have NFC hardware                                                        |
-| iOS      | 16.0            | Physical device required; Simulator has no NFC. Requires the NFC capability & entitlement. iOS 16 is needed for the `.pace` polling option used to reliably detect post-2021 eIDs (e.g. French CNIe). |
+| Android  | API 24 (7.0)    | Device must have NFC hardware. Required by React Native 0.76+.                       |
+| iOS      | 16.0            | Physical device required; Simulator has no NFC. Requires the NFC capability & entitlement. **PACE is only supported on iOS 26.4+**; on earlier versions the library falls back to BAC. |
 
 ## Installation
 
