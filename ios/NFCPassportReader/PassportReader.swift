@@ -127,12 +127,21 @@ public class PassportReader : NSObject {
         }
         
         if NFCTagReaderSession.readingAvailable {
-            // Poll for ISO 14443 Type A/B (all eMRTDs / eIDs) and additionally
-            // hint the stack to use PACE-aware polling. `.pace` alone would
-            // miss BAC-only passports; `.iso14443` alone would miss the
-            // tolerance tweaks Apple added in iOS 16 to reliably detect some
-            // post-2021 eIDs (e.g. the French CNIe).
-            readerSession = NFCTagReaderSession(pollingOption: [.iso14443, .pace], delegate: self, queue: nil)
+            // iOS 26.4+ provides a Configuration-based initializer that
+            // correctly handles combined `.iso14443` + `.pace` polling,
+            // supporting both standard passports (BAC) and eIDs that
+            // require PACE-aware polling (e.g. French CNIe).
+            // On older iOS, fall back to `.iso14443` only.
+            if #available(iOS 26.4, *) {
+                let config = NFCTagReaderSession.Configuration(
+                    pollingOption: [.iso14443, .pace],
+                    iso7816SelectIdentifiers: [],
+                    feliCaSystemCodes: []
+                )
+                readerSession = NFCTagReaderSession(configuration: config, delegate: self, queue: nil)
+            } else {
+                readerSession = NFCTagReaderSession(pollingOption: [.iso14443], delegate: self, queue: nil)
+            }
             
             self.updateReaderSessionMessage( alertMessage: NFCViewDisplayMessage.requestPresentPassport(labels?["requestPresentPassport"] as? String))
             readerSession?.begin()
@@ -204,23 +213,25 @@ extension PassportReader : NFCTagReaderSessionDelegate {
     
     public func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
         Logger.passportReader.debug( "tagReaderSession:didDetect - found \(tags)" )
-        if tags.count > 1 {
-            Logger.passportReader.debug( "tagReaderSession:more than 1 tag detected! - \(tags)" )
 
-            let errorMessage = NFCViewDisplayMessage.error(NFCPassportReaderError.MoreThanOneTagFound(self.labels?["moreThanOneTagFound"]as? String))
-            self.invalidateSession(errorMessage: errorMessage, error: NFCPassportReaderError.MoreThanOneTagFound(self.labels?["moreThanOneTagFound"] as? String))
+        // Filter to valid ISO 7816 tags (the session may report
+        // non-ISO 7816 entries depending on polling mode).
+        let iso7816Tags: [(NFCTag, NFCISO7816Tag)] = tags.compactMap { tag in
+            if case let .iso7816(isoTag) = tag { return (tag, isoTag) }
+            return nil
+        }
+
+        guard let (tag, passportTag) = iso7816Tags.first else {
+            Logger.passportReader.debug( "tagReaderSession:no valid ISO 7816 tag found" )
+            let errorMessage = NFCViewDisplayMessage.error(NFCPassportReaderError.TagNotValid(self.labels?["tagNotValid"] as? String))
+            self.invalidateSession(errorMessage:errorMessage, error: NFCPassportReaderError.TagNotValid(self.labels?["tagNotValid"] as? String))
             return
         }
 
-        let tag = tags.first!
-        var passportTag: NFCISO7816Tag
-        switch tags.first! {
-        case let .iso7816(tag):
-            passportTag = tag
-        default:
-            Logger.passportReader.debug( "tagReaderSession:invalid tag detected!!!" )
-            let errorMessage = NFCViewDisplayMessage.error(NFCPassportReaderError.TagNotValid(self.labels?["tagNotValid"] as? String))
-            self.invalidateSession(errorMessage:errorMessage, error: NFCPassportReaderError.TagNotValid(self.labels?["tagNotValid"] as? String))
+        if iso7816Tags.count > 1 {
+            Logger.passportReader.debug( "tagReaderSession:more than 1 ISO 7816 tag detected!" )
+            let errorMessage = NFCViewDisplayMessage.error(NFCPassportReaderError.MoreThanOneTagFound(self.labels?["moreThanOneTagFound"]as? String))
+            self.invalidateSession(errorMessage: errorMessage, error: NFCPassportReaderError.MoreThanOneTagFound(self.labels?["moreThanOneTagFound"] as? String))
             return
         }
         
